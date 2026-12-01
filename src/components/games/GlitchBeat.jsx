@@ -188,21 +188,11 @@ export default function GlitchBeat({ onBack }) {
     const duration = m.duration === Infinity ? 300000 : m.duration
     const notes = generateNotes(mode, music, duration)
 
-    // 播放真实音乐（延迟到 playing 界面渲染出 audio 元素后）
-    setTimeout(() => {
-      const el = musicElRef.current
-      if (el) {
-        el.src = MUSIC_STYLES[music].url
-        el.currentTime = 0
-        if (musicOn) el.play().catch(() => {})
-      }
-    }, 50)
-
     const s = {
       mode,
       music,
       notes,
-      startTime: performance.now(),
+      startTime: 0,
       paused: false,
       pauseOffset: 0,
       pausedAt: 0,
@@ -234,20 +224,33 @@ export default function GlitchBeat({ onBack }) {
     setResult(null)
     setPhase('playing')
 
-    if (rafRef.current) cancelAnimationFrame(rafRef.current)
-    rafRef.current = requestAnimationFrame(loop)
+    // 等 playing 界面渲染 + 音频就绪后，同步启动音乐和游戏循环（消除延迟/跳变）
+    const begin = () => {
+      s.startTime = performance.now()
+      const el = musicElRef.current
+      if (el && musicOn) el.play().catch(() => {})
+      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      rafRef.current = requestAnimationFrame(loop)
+    }
+
+    setTimeout(() => {
+      const el = musicElRef.current
+      if (el && musicOn) {
+        el.src = MUSIC_STYLES[music].url
+        el.currentTime = 0
+        if (el.readyState >= 2) begin()
+        else el.addEventListener('canplay', begin, { once: true })
+      } else {
+        begin()
+      }
+    }, 50)
   }
 
   const loop = useCallback((now) => {
     const s = stateRef.current
     if (!s || s.over) return
-    // 用真实音乐播放时间对齐（音乐没播时回退到 performance.now，保证音符照常下落）
-    const audio = musicElRef.current
-    let musicTime = now - s.startTime - s.pauseOffset
-    if (audio && !audio.paused && isFinite(audio.currentTime) && audio.currentTime > 0) {
-      musicTime = audio.currentTime * 1000
-    }
-    const elapsed = s.paused ? s.pausedAt - s.startTime - s.pauseOffset : musicTime
+    // 统一用 performance.now 计时（音乐和游戏循环在 begin 里同步启动，避免音频时间跳变）
+    const elapsed = s.paused ? s.pausedAt - s.startTime - s.pauseOffset : now - s.startTime - s.pauseOffset
     const m = MODES[s.mode]
 
     // 无尽模式：速度递增
